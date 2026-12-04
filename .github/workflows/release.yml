@@ -1,0 +1,55 @@
+name: Release
+
+# Uploads to Maven Central (Sonatype Central Portal) when a version tag such as v0.3.1 is pushed.
+#
+# Repository secrets required (Settings > Secrets and variables > Actions):
+#   CENTRAL_USERNAME  Central Portal user token - username part
+#   CENTRAL_PASSWORD  Central Portal user token - password part
+#   GPG_PRIVATE_KEY   armored private key (gpg --armor --export-secret-keys KEYID)
+#   GPG_PASSPHRASE    passphrase for that key
+#
+# The pom's release profile has autoPublish=false, so this job uploads and validates the
+# bundle but leaves the final "Publish" click to a human in the Central Portal. Published
+# versions can never be removed or reused.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          # Writes a ~/.m2/settings.xml <server id="central"> that reads these env vars
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_PASSWORD
+          # Imports the signing key; the passphrase is read from the env var named here
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+
+      - name: Check tag matches pom version
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          POM_VERSION=$(mvn -B -q help:evaluate -Dexpression=project.version -DforceStdout)
+          echo "tag=$TAG_VERSION pom=$POM_VERSION"
+          if [ "$TAG_VERSION" != "$POM_VERSION" ]; then
+            echo "::error::Tag version and pom <version> must match."
+            exit 1
+          fi
+
+      - name: Build, test, sign and upload
+        run: mvn -B -Prelease deploy
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
